@@ -310,6 +310,153 @@ describe("admin authoring", () => {
     expect(response.status).toBe(403);
     expect(response.body.code).toBe("FORBIDDEN");
   });
+
+  it("replaces an editable question and its ordered testcases atomically", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "admin@test.local");
+    const created = await agent.post("/api/admin/questions").send(validQuestion());
+    const replacement = {
+      ...validQuestion(),
+      title: "Add signed numbers",
+      testCases: [
+        { input: "7 8\n", expectedOutput: "15\n", isSample: true },
+        { input: "100 -2\n", expectedOutput: "98\n", isSample: false }
+      ]
+    };
+
+    const response = await agent
+      .put(`/api/admin/questions/${created.body.question.id}`)
+      .send(replacement);
+
+    expect(response.status).toBe(200);
+    expect(response.body.question.title).toBe("Add signed numbers");
+    expect(response.body.question.testCases).toEqual(replacement.testCases);
+    const storedCases = await query(
+      `SELECT input, expected_output, is_sample
+       FROM test_cases WHERE question_id = $1 ORDER BY position`,
+      [created.body.question.id]
+    );
+    expect(storedCases.rows).toHaveLength(2);
+    expect(storedCases.rows[0].input).toBe("7 8\n");
+  });
+
+  it("leaves stored content unchanged after an invalid replacement", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "admin@test.local");
+    const created = await agent.post("/api/admin/questions").send(validQuestion());
+    const invalid = {
+      ...validQuestion(),
+      title: "This must not persist",
+      testCases: [
+        { input: "only sample\n", expectedOutput: "x\n", isSample: true },
+        { input: "also sample\n", expectedOutput: "y\n", isSample: true }
+      ]
+    };
+
+    const rejected = await agent
+      .put(`/api/admin/questions/${created.body.question.id}`)
+      .send(invalid);
+    const stored = await agent.get(`/api/admin/questions/${created.body.question.id}`);
+
+    expect(rejected.status).toBe(400);
+    expect(stored.body.question.title).toBe("Add two numbers");
+    expect(stored.body.question.testCases).toEqual(validQuestion().testCases);
+  });
+
+  it("locks question content after a linked assessment starts", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "admin@test.local");
+
+    const response = await agent
+      .put(`/api/admin/questions/${fixtureIds.questionOne}`)
+      .send({ ...validQuestion(), title: "Changed after start" });
+
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUESTION_LOCKED");
+    const stored = await query("SELECT title FROM questions WHERE id = $1", [
+      fixtureIds.questionOne
+    ]);
+    expect(stored.rows[0].title).toBe("Double");
+  });
+
+  it("duplicates a locked question into an independent active copy", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "admin@test.local");
+
+    const response = await agent.post(
+      `/api/admin/questions/${fixtureIds.questionOne}/duplicate`
+    );
+
+    expect(response.status).toBe(201);
+    expect(response.body.question).toEqual(
+      expect.objectContaining({
+        title: "Double (Copy)",
+        status: "ACTIVE",
+        locked: false,
+        testCases: [
+          { input: "5\n", expectedOutput: "10\n", isSample: true },
+          {
+            input: "-2\n",
+            expectedOutput: "hidden-double-output\n",
+            isSample: false
+          }
+        ]
+      })
+    );
+    expect(response.body.question.id).not.toBe(fixtureIds.questionOne);
+    const links = await query(
+      "SELECT assessment_id FROM assessment_questions WHERE question_id = $1",
+      [response.body.question.id]
+    );
+    expect(links.rows).toEqual([]);
+  });
+
+  it("archives and restores an unlinked question without deleting it", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "admin@test.local");
+    const created = await agent.post("/api/admin/questions").send(validQuestion());
+    const questionId = created.body.question.id;
+
+    const archived = await agent
+      .patch(`/api/admin/questions/${questionId}/status`)
+      .send({ archived: true });
+    const restored = await agent
+      .patch(`/api/admin/questions/${questionId}/status`)
+      .send({ archived: false });
+
+    expect(archived.status).toBe(200);
+    expect(archived.body.question.status).toBe("ARCHIVED");
+    expect(restored.status).toBe(200);
+    expect(restored.body.question.status).toBe("ACTIVE");
+    expect(restored.body.question.testCases).toEqual(validQuestion().testCases);
+  });
+
+  it("rejects lifecycle changes during a linked active assessment", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "admin@test.local");
+
+    const response = await agent
+      .patch(`/api/admin/questions/${fixtureIds.questionOne}/status`)
+      .send({ archived: true });
+
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUESTION_IN_ACTIVE_ASSESSMENT");
+  });
+
+  it.each([
+    ["put", `/api/admin/questions/${fixtureIds.questionOne}`, validQuestion()],
+    ["post", `/api/admin/questions/${fixtureIds.questionOne}/duplicate`, undefined],
+    ["patch", `/api/admin/questions/${fixtureIds.questionOne}/status`, { archived: true }]
+  ])("forbids candidates from the %s mutation %s", async (method, path, body) => {
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+
+    const pending = agent[method](path);
+    const response = body === undefined ? await pending : await pending.send(body);
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe("FORBIDDEN");
+  });
 });
 
 function validQuestion() {

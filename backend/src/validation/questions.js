@@ -3,6 +3,7 @@ import { z } from "zod";
 const TESTCASE_LIMIT_BYTES = 65_536;
 const languageSchema = z.enum(["python", "cpp"]);
 const questionIdSchema = z.string().uuid();
+const questionStatusSchema = z.object({ archived: z.boolean() }).strict();
 const questionListSchema = z.object({
   search: z.string().trim().max(200).default(""),
   status: z.enum(["active", "archived", "all"]).default("active"),
@@ -84,6 +85,19 @@ export function parseQuestionListQuery(value) {
 
 export function parseQuestionId(value) {
   return questionIdSchema.safeParse(value);
+}
+
+export function parseQuestionStatus(value) {
+  const parsed = questionStatusSchema.safeParse(value);
+  if (parsed.success) return parsed;
+
+  return {
+    success: false,
+    issues: parsed.error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message
+    }))
+  };
 }
 
 export function validateMarkdownImages(description) {

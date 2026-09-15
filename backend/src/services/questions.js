@@ -119,13 +119,31 @@ export async function getQuestion(database, questionId) {
 
 export async function createQuestion(database, _adminId, payload) {
   return database.withTransaction(async (client) => {
-    const inserted = await client.query(
-      `INSERT INTO questions (
-         title, description, supported_languages,
-         time_limit_ms, memory_limit_mb, max_submissions
-       ) VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id`,
+    const questionId = await insertQuestion(client, payload);
+    return getQuestion(client, questionId);
+  });
+}
+
+export async function replaceQuestion(database, questionId, payload) {
+  return database.withTransaction(async (client) => {
+    await lockQuestion(client, questionId);
+    const lockingAssessment = await findStartedAssessment(client, questionId);
+    if (lockingAssessment) {
+      throw domainError("QUESTION_LOCKED");
+    }
+
+    await client.query(
+      `UPDATE questions
+       SET title = $2,
+           description = $3,
+           supported_languages = $4,
+           time_limit_ms = $5,
+           memory_limit_mb = $6,
+           max_submissions = $7,
+           updated_at = NOW()
+       WHERE id = $1`,
       [
+        questionId,
         payload.title,
         payload.description,
         payload.supportedLanguages,
@@ -134,25 +152,159 @@ export async function createQuestion(database, _adminId, payload) {
         payload.maxSubmissions
       ]
     );
-    const questionId = inserted.rows[0].id;
-
-    for (const [position, testCase] of payload.testCases.entries()) {
-      await client.query(
-        `INSERT INTO test_cases (
-           question_id, input, expected_output, is_sample, position
-         ) VALUES ($1, $2, $3, $4, $5)`,
-        [
-          questionId,
-          testCase.input,
-          testCase.expectedOutput,
-          testCase.isSample,
-          position
-        ]
-      );
-    }
+    await client.query("DELETE FROM test_cases WHERE question_id = $1", [questionId]);
+    await insertTestCases(client, questionId, payload.testCases);
 
     return getQuestion(client, questionId);
   });
+}
+
+export async function duplicateQuestion(database, questionId) {
+  return database.withTransaction(async (client) => {
+    const sourceResult = await client.query(
+      `SELECT id, title, description, supported_languages,
+              time_limit_ms, memory_limit_mb, max_submissions
+       FROM questions
+       WHERE id = $1
+       FOR SHARE`,
+      [questionId]
+    );
+    const source = sourceResult.rows[0];
+    if (!source) throw domainError("QUESTION_NOT_FOUND");
+
+    const testCasesResult = await client.query(
+      `SELECT input, expected_output, is_sample
+       FROM test_cases
+       WHERE question_id = $1
+       ORDER BY position, id`,
+      [questionId]
+    );
+    const suffix = " (Copy)";
+    const copyId = await insertQuestion(client, {
+      title: `${source.title.slice(0, 200 - suffix.length)}${suffix}`,
+      description: source.description,
+      supportedLanguages: source.supported_languages,
+      timeLimitMs: source.time_limit_ms,
+      memoryLimitMb: source.memory_limit_mb,
+      maxSubmissions: source.max_submissions,
+      testCases: testCasesResult.rows.map((testCase) => ({
+        input: testCase.input,
+        expectedOutput: testCase.expected_output,
+        isSample: testCase.is_sample
+      }))
+    });
+
+    return getQuestion(client, copyId);
+  });
+}
+
+export async function setQuestionArchived(
+  database,
+  questionId,
+  adminId,
+  archived
+) {
+  return database.withTransaction(async (client) => {
+    const question = await lockQuestion(client, questionId);
+    if (Boolean(question.archived_at) === archived) {
+      return getQuestion(client, questionId);
+    }
+
+    const activeAssessment = await findActiveAssessment(client, questionId);
+    if (activeAssessment) {
+      throw domainError("QUESTION_IN_ACTIVE_ASSESSMENT");
+    }
+
+    await client.query(
+      `UPDATE questions
+       SET archived_at = CASE WHEN $3 THEN NOW() ELSE NULL END,
+           archived_by = CASE WHEN $3 THEN $2::uuid ELSE NULL END,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [questionId, adminId, archived]
+    );
+
+    return getQuestion(client, questionId);
+  });
+}
+
+async function insertQuestion(client, payload) {
+  const inserted = await client.query(
+    `INSERT INTO questions (
+       title, description, supported_languages,
+       time_limit_ms, memory_limit_mb, max_submissions
+     ) VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id`,
+    [
+      payload.title,
+      payload.description,
+      payload.supportedLanguages,
+      payload.timeLimitMs,
+      payload.memoryLimitMb,
+      payload.maxSubmissions
+    ]
+  );
+  const questionId = inserted.rows[0].id;
+  await insertTestCases(client, questionId, payload.testCases);
+  return questionId;
+}
+
+async function insertTestCases(client, questionId, testCases) {
+  for (const [position, testCase] of testCases.entries()) {
+    await client.query(
+      `INSERT INTO test_cases (
+         question_id, input, expected_output, is_sample, position
+       ) VALUES ($1, $2, $3, $4, $5)`,
+      [
+        questionId,
+        testCase.input,
+        testCase.expectedOutput,
+        testCase.isSample,
+        position
+      ]
+    );
+  }
+}
+
+async function lockQuestion(client, questionId) {
+  const result = await client.query(
+    "SELECT id, archived_at FROM questions WHERE id = $1 FOR UPDATE",
+    [questionId]
+  );
+  if (!result.rows[0]) throw domainError("QUESTION_NOT_FOUND");
+  return result.rows[0];
+}
+
+async function findStartedAssessment(client, questionId) {
+  const result = await client.query(
+    `SELECT a.id
+     FROM assessment_questions aq
+     JOIN assessments a ON a.id = aq.assessment_id
+     WHERE aq.question_id = $1 AND a.starts_at <= NOW()
+     LIMIT 1`,
+    [questionId]
+  );
+  return result.rows[0] ?? null;
+}
+
+async function findActiveAssessment(client, questionId) {
+  const result = await client.query(
+    `SELECT a.id
+     FROM assessment_questions aq
+     JOIN assessments a ON a.id = aq.assessment_id
+     WHERE aq.question_id = $1
+       AND a.starts_at <= NOW()
+       AND a.ends_at > NOW()
+     LIMIT 1`,
+    [questionId]
+  );
+  return result.rows[0] ?? null;
+}
+
+function domainError(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
 }
 
 function toQuestionSummary(row) {
