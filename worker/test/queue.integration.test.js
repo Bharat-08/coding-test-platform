@@ -50,6 +50,29 @@ describe("submission queue worker", () => {
     expect(stored.total_tests).toBe(2);
   }, 20_000);
 
+  it("persists an accepted verdict for a queued C++ submission", async () => {
+    const submission = await createRunnableSubmission("cpp");
+    const queueName = `submissions-cpp-${crypto.randomUUID()}`;
+    const workerConnection = redisConnection();
+    const queueConnection = redisConnection();
+    const worker = createSubmissionWorker({ queueName, connection: workerConnection });
+    const queue = new Queue(queueName, { connection: queueConnection });
+    registerQueueResources(queue, [worker], [queueConnection, workerConnection]);
+    await worker.waitUntilReady();
+
+    await queue.add("execute-code", { submissionId: submission.id }, { jobId: submission.id });
+
+    const stored = await waitForSubmission(submission.id);
+    expect(stored).toEqual(
+      expect.objectContaining({
+        status: "ACCEPTED",
+        verdict: "ACCEPTED",
+        passed_tests: 2,
+        total_tests: 2
+      })
+    );
+  }, 20_000);
+
   it("lets two workers consume distinct jobs without duplicate processing", async () => {
     const queueName = `submissions-workers-${crypto.randomUUID()}`;
     const queueConnection = redisConnection();
@@ -209,17 +232,32 @@ function redisConnection() {
   });
 }
 
-async function createRunnableSubmission() {
+async function createRunnableSubmission(language = "python") {
   const agent = request.agent(
     createApp({ enqueueSubmission: vi.fn().mockResolvedValue(undefined) })
   );
   await login(agent, "candidate@test.local");
+  if (language === "cpp") {
+    await query(
+      "UPDATE questions SET supported_languages = ARRAY['python', 'cpp'] WHERE id IN ($1, $2)",
+      [fixtureIds.questionOne, fixtureIds.questionTwo]
+    );
+  }
   const started = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
   const question = started.body.attempt.questions[0];
   const isDouble = question.id === fixtureIds.questionOne;
-  const source = isDouble
-    ? "print(int(input()) * 2)"
-    : "print(int(input()) ** 2)";
+  const source = language === "cpp"
+    ? [
+        "#include <iostream>",
+        "int main() {",
+        "  long long number;",
+        "  std::cin >> number;",
+        `  std::cout << ${isDouble ? "number * 2" : "number * number"} << '\\n';`,
+        "}"
+      ].join("\n")
+    : isDouble
+      ? "print(int(input()) * 2)"
+      : "print(int(input()) ** 2)";
   await query(
     `UPDATE test_cases
      SET expected_output = CASE input WHEN '-2\n' THEN '-4\n' WHEN '-3\n' THEN '9\n' ELSE expected_output END
@@ -229,7 +267,7 @@ async function createRunnableSubmission() {
   const response = await agent
     .post(`/api/attempts/${started.body.attempt.id}/questions/${question.id}/submissions`)
     .set("Idempotency-Key", crypto.randomUUID())
-    .send({ language: "python", sourceCode: source });
+    .send({ language, sourceCode: source });
 
   if (response.status !== 202) {
     throw new Error(`Submission setup failed with status ${response.status}`);

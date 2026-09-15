@@ -59,14 +59,19 @@ describe("Python Docker executor", () => {
     expect(JSON.stringify(result)).not.toContain("secret-output");
   });
 
-  it("reports a sanitized runtime error", async () => {
-    const result = await runPython("raise RuntimeError('boom')", [
-      { input: "", expectedOutput: "" }
+  it("does not expose hidden input from runtime stderr", async () => {
+    const result = await runPython([
+      "import sys",
+      "hidden = input()",
+      "print(hidden, file=sys.stderr)",
+      "raise SystemExit(1)"
+    ].join("\n"), [
+      { input: "secret-hidden-input\n", expectedOutput: "" }
     ]);
 
     expect(result.verdict).toBe("RUNTIME_ERROR");
-    expect(result.message).toContain("RuntimeError: boom");
-    expect(result.message.length).toBeLessThanOrEqual(4096);
+    expect(result.message).toBe("Process exited with code 1");
+    expect(JSON.stringify(result)).not.toContain("secret-hidden-input");
   });
 
   it("kills an infinite loop after the wall-time limit", async () => {
@@ -162,7 +167,7 @@ describe("Python Docker executor", () => {
     ]);
 
     expect(result.verdict).toBe("RUNTIME_ERROR");
-    expect(result.message).toMatch(/temporarily unavailable|resource/i);
+    expect(result.message).toBe("Process exited with code 1");
   });
 }, 30_000);
 

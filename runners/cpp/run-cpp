@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" = "g++" ]; then
+  exec "$@"
+fi
+
+exec "$@" < /workspace/input.txt

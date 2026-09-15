@@ -1,4 +1,4 @@
-export const RUNNABLE_LANGUAGES = Object.freeze(["python"]);
+export const RUNNABLE_LANGUAGES = Object.freeze(["python", "cpp"]);
 
 const runnableLanguageSet = new Set(RUNNABLE_LANGUAGES);
 

@@ -53,7 +53,7 @@ describe("candidate attempts", () => {
     expect(JSON.stringify(response.body)).not.toContain("hidden-square-output");
   });
 
-  it("exposes only languages that have a working execution runner", async () => {
+  it("exposes every supported language that has a working execution runner", async () => {
     await query(
       "UPDATE assessments SET questions_per_candidate = 2 WHERE id = $1",
       [fixtureIds.assessment]
@@ -66,10 +66,10 @@ describe("candidate attempts", () => {
       ({ id }) => id === fixtureIds.questionOne
     );
 
-    expect(doubleQuestion.supportedLanguages).toEqual(["python"]);
+    expect(doubleQuestion.supportedLanguages).toEqual(["python", "cpp"]);
   });
 
-  it("does not assign questions without a working execution runner", async () => {
+  it("assigns questions whose only supported language is C++", async () => {
     await query(
       "UPDATE questions SET supported_languages = ARRAY['cpp'] WHERE id IN ($1, $2)",
       [fixtureIds.questionOne, fixtureIds.questionTwo]
@@ -79,8 +79,9 @@ describe("candidate attempts", () => {
 
     const response = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
 
-    expect(response.status).toBe(422);
-    expect(response.body.code).toBe("QUESTION_POOL_TOO_SMALL");
+    expect(response.status).toBe(201);
+    expect(response.body.attempt.questions).toHaveLength(1);
+    expect(response.body.attempt.questions[0].supportedLanguages).toEqual(["cpp"]);
   });
 
   it("restores the latest candidate-safe submission for each question", async () => {
