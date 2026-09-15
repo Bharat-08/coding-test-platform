@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 
+import { isRunnableLanguage } from "../languages.js";
+
 const submissionSchema = z.object({
   language: z.string().min(1),
   sourceCode: z.string().min(1)
@@ -139,7 +141,10 @@ async function createSubmission(database, input) {
     );
     const question = questionResult.rows[0];
     if (!question) throw policyError("QUESTION_NOT_ASSIGNED");
-    if (!question.supported_languages.includes(input.language)) {
+    if (
+      !question.supported_languages.includes(input.language) ||
+      !isRunnableLanguage(input.language)
+    ) {
       throw policyError("UNSUPPORTED_LANGUAGE");
     }
 

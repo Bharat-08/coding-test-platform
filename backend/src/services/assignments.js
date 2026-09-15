@@ -1,3 +1,5 @@
+import { isRunnableLanguage, RUNNABLE_LANGUAGES } from "../languages.js";
+
 export async function startOrLoadAttempt(database, assessmentId, candidateId) {
   return database.withTransaction(async (client) => {
     const existing = await client.query(
@@ -9,7 +11,7 @@ export async function startOrLoadAttempt(database, assessmentId, candidateId) {
     if (existing.rows[0]) {
       return {
         created: false,
-        attempt: await loadAttempt(client, existing.rows[0].id)
+        attempt: await loadAttempt(client, existing.rows[0].id, candidateId)
       };
     }
 
@@ -29,12 +31,14 @@ export async function startOrLoadAttempt(database, assessmentId, candidateId) {
     }
 
     const questionResult = await client.query(
-      `SELECT question_id
-       FROM assessment_questions
-       WHERE assessment_id = $1
+      `SELECT aq.question_id
+       FROM assessment_questions aq
+       JOIN questions q ON q.id = aq.question_id
+       WHERE aq.assessment_id = $1
+         AND q.supported_languages && $3::text[]
        ORDER BY random()
        LIMIT $2`,
-      [assessmentId, assessment.questions_per_candidate]
+      [assessmentId, assessment.questions_per_candidate, RUNNABLE_LANGUAGES]
     );
 
     if (questionResult.rows.length < assessment.questions_per_candidate) {
@@ -64,16 +68,18 @@ export async function startOrLoadAttempt(database, assessmentId, candidateId) {
       );
     }
 
-    return { created: true, attempt: await loadAttempt(client, attemptId) };
+    return { created: true, attempt: await loadAttempt(client, attemptId, candidateId) };
   });
 }
 
-async function loadAttempt(client, attemptId) {
+export async function loadAttempt(client, attemptId, candidateId) {
   const attemptResult = await client.query(
     `SELECT id, assessment_id, started_at, expires_at, submitted_at
-     FROM attempts WHERE id = $1`,
-    [attemptId]
+     FROM attempts WHERE id = $1 AND candidate_id = $2`,
+    [attemptId, candidateId]
   );
+  const attempt = attemptResult.rows[0];
+  if (!attempt) return null;
 
   const questionsResult = await client.query(
     `SELECT
@@ -90,6 +96,22 @@ async function loadAttempt(client, attemptId) {
      ORDER BY aq.position`,
     [attemptId]
   );
+  const submissionsResult = await client.query(
+    `SELECT DISTINCT ON (question_id)
+       id, question_id, status, verdict, attempt_number, passed_tests,
+       total_tests, runtime_ms, memory_kb, message,
+       created_at, started_at, completed_at
+     FROM submissions
+     WHERE attempt_id = $1 AND candidate_id = $2
+     ORDER BY question_id, created_at DESC, id DESC`,
+    [attemptId, candidateId]
+  );
+  const latestSubmissions = new Map(
+    submissionsResult.rows.map((submission) => [
+      submission.question_id,
+      toPublicSubmission(submission)
+    ])
+  );
 
   const questions = [];
   for (const question of questionsResult.rows) {
@@ -105,18 +127,18 @@ async function loadAttempt(client, attemptId) {
       id: question.id,
       title: question.title,
       description: question.description,
-      supportedLanguages: question.supported_languages,
+      supportedLanguages: question.supported_languages.filter(isRunnableLanguage),
       timeLimitMs: question.time_limit_ms,
       memoryLimitMb: question.memory_limit_mb,
       testCases: samples.rows.map((sample) => ({
         input: sample.input,
         expectedOutput: sample.expected_output,
         isSample: sample.is_sample
-      }))
+      })),
+      latestSubmission: latestSubmissions.get(question.id) ?? null
     });
   }
 
-  const attempt = attemptResult.rows[0];
   return {
     id: attempt.id,
     assessmentId: attempt.assessment_id,
@@ -127,3 +149,19 @@ async function loadAttempt(client, attemptId) {
   };
 }
 
+function toPublicSubmission(row) {
+  return {
+    id: row.id,
+    status: row.status,
+    verdict: row.verdict,
+    attemptNumber: row.attempt_number,
+    passedTests: row.passed_tests,
+    totalTests: row.total_tests,
+    runtimeMs: row.runtime_ms,
+    memoryKb: row.memory_kb,
+    message: row.message,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    completedAt: row.completed_at
+  };
+}

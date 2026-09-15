@@ -91,6 +91,24 @@ describe("submissions", () => {
     expect(oversized.body.code).toBe("SOURCE_TOO_LARGE");
   });
 
+  it("rejects a configured language until its execution runner is enabled", async () => {
+    const questionId = attempt.questions[0].id;
+    await query(
+      "UPDATE questions SET supported_languages = ARRAY['python', 'cpp'] WHERE id = $1",
+      [questionId]
+    );
+
+    const response = await submit({
+      key: crypto.randomUUID(),
+      language: "cpp",
+      sourceCode: "int main() { return 0; }"
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe("UNSUPPORTED_LANGUAGE");
+    expect(enqueueSubmission).not.toHaveBeenCalled();
+  });
+
   it("rejects submissions after the attempt expires", async () => {
     await query(
       "UPDATE attempts SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1",

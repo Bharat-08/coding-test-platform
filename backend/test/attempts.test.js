@@ -1,7 +1,10 @@
+import crypto from "node:crypto";
+
 import request from "supertest";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../src/app.js";
+import { query } from "../src/db.js";
 import { fixtureIds, login, resetFixtures } from "./helpers.js";
 
 describe("candidate attempts", () => {
@@ -35,5 +38,98 @@ describe("candidate attempts", () => {
     expect(question.testCases.every((testCase) => testCase.isSample)).toBe(true);
     expect(serialized).not.toContain("hidden-double-output");
     expect(serialized).not.toContain("hidden-square-output");
+  });
+
+  it("reloads a candidate-owned attempt without exposing hidden tests", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+    const started = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
+
+    const response = await agent.get(`/api/attempts/${started.body.attempt.id}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.attempt).toEqual(started.body.attempt);
+    expect(JSON.stringify(response.body)).not.toContain("hidden-double-output");
+    expect(JSON.stringify(response.body)).not.toContain("hidden-square-output");
+  });
+
+  it("exposes only languages that have a working execution runner", async () => {
+    await query(
+      "UPDATE assessments SET questions_per_candidate = 2 WHERE id = $1",
+      [fixtureIds.assessment]
+    );
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+
+    const response = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
+    const doubleQuestion = response.body.attempt.questions.find(
+      ({ id }) => id === fixtureIds.questionOne
+    );
+
+    expect(doubleQuestion.supportedLanguages).toEqual(["python"]);
+  });
+
+  it("does not assign questions without a working execution runner", async () => {
+    await query(
+      "UPDATE questions SET supported_languages = ARRAY['cpp'] WHERE id IN ($1, $2)",
+      [fixtureIds.questionOne, fixtureIds.questionTwo]
+    );
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+
+    const response = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
+
+    expect(response.status).toBe(422);
+    expect(response.body.code).toBe("QUESTION_POOL_TOO_SMALL");
+  });
+
+  it("restores the latest candidate-safe submission for each question", async () => {
+    const agent = request.agent(
+      createApp({ enqueueSubmission: vi.fn().mockResolvedValue(undefined) })
+    );
+    await login(agent, "candidate@test.local");
+    const started = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
+    const question = started.body.attempt.questions[0];
+    const submitted = await agent
+      .post(`/api/attempts/${started.body.attempt.id}/questions/${question.id}/submissions`)
+      .set("Idempotency-Key", crypto.randomUUID())
+      .send({ language: "python", sourceCode: "print(1)" });
+
+    const response = await agent.get(`/api/attempts/${started.body.attempt.id}`);
+    const restoredQuestion = response.body.attempt.questions.find(
+      ({ id }) => id === question.id
+    );
+
+    expect(restoredQuestion.latestSubmission).toEqual(submitted.body.submission);
+    expect(restoredQuestion.latestSubmission).not.toHaveProperty("sourceCode");
+  });
+
+  it("does not reveal an attempt to another candidate", async () => {
+    const owner = request.agent(createApp());
+    await login(owner, "candidate@test.local");
+    const started = await owner.post(`/api/assessments/${fixtureIds.assessment}/start`);
+    await query(
+      `INSERT INTO users (id, email, name, password_hash, role)
+       SELECT $1, 'other-candidate@test.local', 'Other Candidate', password_hash, 'CANDIDATE'
+       FROM users WHERE id = $2`,
+      [crypto.randomUUID(), fixtureIds.candidate]
+    );
+    const otherCandidate = request.agent(createApp());
+    await login(otherCandidate, "other-candidate@test.local");
+
+    const response = await otherCandidate.get(`/api/attempts/${started.body.attempt.id}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe("ATTEMPT_NOT_FOUND");
+  });
+
+  it("returns not found for a malformed attempt identifier", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+
+    const response = await agent.get("/api/attempts/not-a-uuid");
+
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe("ATTEMPT_NOT_FOUND");
   });
 });
