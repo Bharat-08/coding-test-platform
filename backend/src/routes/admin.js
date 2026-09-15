@@ -1,38 +1,18 @@
-import { Router } from "express";
-import { z } from "zod";
+import express, { Router } from "express";
 
-const languageSchema = z.enum(["python", "cpp"]);
-const questionSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  description: z.string().trim().min(1),
-  supportedLanguages: z.array(languageSchema).min(1),
-  timeLimitMs: z.number().int().positive().max(30_000),
-  memoryLimitMb: z.number().int().positive().max(1024),
-  maxSubmissions: z.number().int().positive().max(100),
-  testCases: z
-    .array(
-      z.object({
-        input: z.string().max(65_536),
-        expectedOutput: z.string().max(65_536),
-        isSample: z.boolean()
-      })
-    )
-    .min(1)
-});
+import { parseQuestionPayload } from "../validation/questions.js";
 
 export function createAdminRouter({ database, requireUser, requireRole }) {
   const router = Router();
   router.use(requireUser, requireRole("ADMIN"));
+  router.use(express.json({ limit: "8mb" }));
 
   router.post("/questions", async (request, response, next) => {
-    const parsed = questionSchema.safeParse(request.body);
+    const parsed = parseQuestionPayload(request.body);
     if (!parsed.success) {
       return response.status(400).json({
         code: "VALIDATION_ERROR",
-        issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.join("."),
-          message: issue.message
-        }))
+        issues: parsed.issues
       });
     }
 
@@ -83,4 +63,3 @@ export function createAdminRouter({ database, requireUser, requireRole }) {
 
   return router;
 }
-
