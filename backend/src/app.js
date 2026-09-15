@@ -5,12 +5,15 @@ import * as defaultDatabase from "./db.js";
 import { createAuth } from "./auth.js";
 import { createAdminRouter } from "./routes/admin.js";
 import { createAttemptsRouter } from "./routes/attempts.js";
+import { createSubmissionsRouter } from "./routes/submissions.js";
+import { enqueueSubmission as defaultEnqueueSubmission } from "./queue.js";
 
 const developmentJwtSecret = "development-only-secret-change-me-123456";
 
 export function createApp(options = {}) {
   const app = express();
   const database = options.database ?? defaultDatabase;
+  const enqueueSubmission = options.enqueueSubmission ?? defaultEnqueueSubmission;
   const jwtSecret = options.jwtSecret ?? process.env.JWT_SECRET ?? developmentJwtSecret;
   const auth = createAuth({ database, jwtSecret });
 
@@ -34,6 +37,14 @@ export function createApp(options = {}) {
   app.use(
     "/api",
     createAttemptsRouter({ database, requireUser: auth.requireUser })
+  );
+  app.use(
+    "/api",
+    createSubmissionsRouter({
+      database,
+      requireUser: auth.requireUser,
+      enqueueSubmission
+    })
   );
 
   app.use((error, _request, response, _next) => {
