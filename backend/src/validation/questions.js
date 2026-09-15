@@ -2,6 +2,14 @@ import { z } from "zod";
 
 const TESTCASE_LIMIT_BYTES = 65_536;
 const languageSchema = z.enum(["python", "cpp"]);
+const questionIdSchema = z.string().uuid();
+const questionListSchema = z.object({
+  search: z.string().trim().max(200).default(""),
+  status: z.enum(["active", "archived", "all"]).default("active"),
+  language: languageSchema.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20)
+});
 const testcaseSchema = z.object({
   input: byteLimitedString(TESTCASE_LIMIT_BYTES),
   expectedOutput: byteLimitedString(TESTCASE_LIMIT_BYTES),
@@ -59,6 +67,23 @@ export function parseQuestionPayload(value) {
       message: issue.message
     }))
   };
+}
+
+export function parseQuestionListQuery(value) {
+  const parsed = questionListSchema.safeParse(value);
+  if (parsed.success) return parsed;
+
+  return {
+    success: false,
+    issues: parsed.error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message
+    }))
+  };
+}
+
+export function parseQuestionId(value) {
+  return questionIdSchema.safeParse(value);
 }
 
 export function validateMarkdownImages(description) {
