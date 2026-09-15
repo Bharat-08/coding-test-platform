@@ -100,6 +100,9 @@ CREATE TABLE IF NOT EXISTS submissions (
   )
 );
 
+ALTER TABLE submissions
+  ADD COLUMN IF NOT EXISTS execution_token UUID;
+
 CREATE UNIQUE INDEX IF NOT EXISTS unique_candidate_idempotency_key
   ON submissions (candidate_id, idempotency_key);
 
@@ -112,4 +115,3 @@ CREATE INDEX IF NOT EXISTS submissions_candidate_created_idx
 
 CREATE INDEX IF NOT EXISTS test_cases_question_position_idx
   ON test_cases (question_id, position);
-
