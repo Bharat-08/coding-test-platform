@@ -35,6 +35,7 @@ export async function startOrLoadAttempt(database, assessmentId, candidateId) {
        FROM assessment_questions aq
        JOIN questions q ON q.id = aq.question_id
        WHERE aq.assessment_id = $1
+         AND q.archived_at IS NULL
          AND q.supported_languages && $3::text[]
        ORDER BY random()
        LIMIT $2`,

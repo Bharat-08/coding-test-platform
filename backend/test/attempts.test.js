@@ -84,6 +84,42 @@ describe("candidate attempts", () => {
     expect(response.body.attempt.questions[0].supportedLanguages).toEqual(["cpp"]);
   });
 
+  it("does not count archived questions toward a new assignment pool", async () => {
+    await query(
+      "UPDATE questions SET archived_at = NOW(), archived_by = $2 WHERE id = $1",
+      [fixtureIds.questionOne, fixtureIds.admin]
+    );
+    await query(
+      "UPDATE assessments SET questions_per_candidate = 2 WHERE id = $1",
+      [fixtureIds.assessment]
+    );
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+
+    const response = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
+
+    expect(response.status).toBe(422);
+    expect(response.body.code).toBe("QUESTION_POOL_TOO_SMALL");
+  });
+
+  it("keeps an archived question readable through an existing attempt", async () => {
+    const agent = request.agent(createApp());
+    await login(agent, "candidate@test.local");
+    const started = await agent.post(`/api/assessments/${fixtureIds.assessment}/start`);
+    const assignedQuestionId = started.body.attempt.questions[0].id;
+    await query(
+      "UPDATE questions SET archived_at = NOW(), archived_by = $2 WHERE id = $1",
+      [assignedQuestionId, fixtureIds.admin]
+    );
+
+    const response = await agent.get(`/api/attempts/${started.body.attempt.id}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.attempt.questions.map(({ id }) => id)).toEqual([
+      assignedQuestionId
+    ]);
+  });
+
   it("restores the latest candidate-safe submission for each question", async () => {
     const agent = request.agent(
       createApp({ enqueueSubmission: vi.fn().mockResolvedValue(undefined) })
