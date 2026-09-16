@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 
-import { getAdminQuestion, listAdminQuestions } from "../api.js";
+import {
+  createAdminQuestion,
+  duplicateAdminQuestion,
+  getAdminQuestion,
+  listAdminQuestions,
+  replaceAdminQuestion,
+  setAdminQuestionArchived
+} from "../api.js";
+import QuestionEditor from "../components/QuestionEditor.jsx";
 
 const EMPTY_PAGINATION = {
   page: 1,
@@ -23,6 +31,10 @@ export default function AdminQuestionPage({ adminName }) {
   const [selected, setSelected] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [mutationError, setMutationError] = useState(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -58,6 +70,9 @@ export default function AdminQuestionPage({ adminName }) {
   const selectQuestion = useCallback(async (questionId) => {
     setDetailLoading(true);
     setDetailError(null);
+    setNotice(null);
+    setMutationError(null);
+    setConfirmation(null);
     try {
       setSelected(await getAdminQuestion(questionId));
     } catch (caught) {
@@ -66,6 +81,50 @@ export default function AdminQuestionPage({ adminName }) {
       setDetailLoading(false);
     }
   }, []);
+
+  async function saveQuestion(payload) {
+    setMutationError(null);
+    const saved = selected?.id
+      ? await replaceAdminQuestion(selected.id, payload)
+      : await createAdminQuestion(payload);
+    setSelected(saved);
+    setNotice(selected?.id ? "Question updated." : "Question created.");
+    setReloadKey((value) => value + 1);
+  }
+
+  async function duplicateSelected() {
+    if (!selected?.id || actionBusy) return;
+    setActionBusy(true);
+    setMutationError(null);
+    try {
+      const duplicate = await duplicateAdminQuestion(selected.id);
+      setSelected(duplicate);
+      setNotice("Question duplicated.");
+      setReloadKey((value) => value + 1);
+    } catch (error) {
+      setMutationError(error.message);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function changeArchivedState() {
+    if (!selected?.id || !confirmation || actionBusy) return;
+    const archived = confirmation === "archive";
+    setActionBusy(true);
+    setMutationError(null);
+    try {
+      const updated = await setAdminQuestionArchived(selected.id, archived);
+      setSelected(updated);
+      setNotice(archived ? "Question archived." : "Question restored.");
+      setConfirmation(null);
+      setReloadKey((value) => value + 1);
+    } catch (error) {
+      setMutationError(error.message);
+    } finally {
+      setActionBusy(false);
+    }
+  }
 
   return (
     <div className="admin-shell">
@@ -87,7 +146,7 @@ export default function AdminQuestionPage({ adminName }) {
             <h1>Question bank</h1>
             <p>Manage reusable questions without changing historical assessments.</p>
           </div>
-          <button className="primary-button admin-new-button" onClick={() => setSelected({ mode: "new" })} type="button">
+          <button className="primary-button admin-new-button" onClick={() => { setSelected({ mode: "new" }); setNotice(null); setMutationError(null); setConfirmation(null); }} type="button">
             New question
           </button>
         </section>
@@ -129,7 +188,7 @@ export default function AdminQuestionPage({ adminName }) {
                 <button onClick={() => setReloadKey((value) => value + 1)} type="button">Try again</button>
               </div>
             )}
-            {!error && loading && <p className="admin-feedback" role="status">Loading questions…</p>}
+            {!error && loading && <p aria-live="polite" className="admin-feedback">Loading questions…</p>}
             {!error && !loading && questions.length === 0 && (
               <p className="admin-feedback">No questions match these filters.</p>
             )}
@@ -164,16 +223,34 @@ export default function AdminQuestionPage({ adminName }) {
 
           <aside className="question-detail-panel">
             {detailError && <p className="admin-feedback" role="alert">{detailError}</p>}
-            {detailLoading && <p className="admin-feedback" role="status">Loading question…</p>}
-            {!detailLoading && selected?.mode === "new" && (
-              <div className="detail-placeholder"><h2>New question</h2><p>The question editor opens here.</p></div>
-            )}
-            {!detailLoading && selected?.id && (
-              <div className="detail-placeholder">
-                <p className="eyebrow">Question detail</p>
-                <h2>{selected.title}</h2>
-                <p>{selected.testCases.length} testcases · {selected.supportedLanguages.map(languageLabel).join(" and ")}</p>
-              </div>
+            {detailLoading && <p aria-live="polite" className="admin-feedback">Loading question…</p>}
+            {notice && <p className="mutation-notice" role="status">{notice}</p>}
+            {mutationError && <p className="form-error mutation-error" role="alert">{mutationError}</p>}
+            {!detailLoading && (selected?.mode === "new" || selected?.id) && (
+              <>
+                {selected?.id && (
+                  <div className="lifecycle-actions">
+                    <button disabled={actionBusy} onClick={duplicateSelected} type="button">Duplicate question</button>
+                    <button disabled={actionBusy} onClick={() => setConfirmation(selected.status === "ARCHIVED" ? "restore" : "archive")} type="button">
+                      {selected.status === "ARCHIVED" ? "Restore question" : "Archive question"}
+                    </button>
+                  </div>
+                )}
+                {confirmation && (
+                  <div className="confirmation-panel">
+                    <p>{confirmation === "archive" ? "Archive this question? It will be excluded from future assignments." : "Restore this question to the active assignment pool?"}</p>
+                    <button disabled={actionBusy} onClick={changeArchivedState} type="button">Confirm {confirmation}</button>
+                    <button disabled={actionBusy} onClick={() => setConfirmation(null)} type="button">Cancel</button>
+                  </div>
+                )}
+                <QuestionEditor
+                  key={selected?.id ?? "new"}
+                  locked={Boolean(selected?.locked)}
+                  onCancel={() => setSelected(null)}
+                  onSave={saveQuestion}
+                  question={selected?.id ? selected : null}
+                />
+              </>
             )}
             {!detailLoading && !selected && !detailError && (
               <div className="detail-placeholder"><h2>Select a question</h2><p>Open a question to review or edit its full content.</p></div>
