@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -155,6 +155,27 @@ describe("admin question bank", () => {
     expect(api.getAdminQuestion).toHaveBeenCalledWith(question.id);
   });
 
+  it("ignores a stale detail response after a newer question is selected", async () => {
+    const user = userEvent.setup();
+    const secondQuestion = { ...question, id: "30000000-0000-4000-8000-000000000002", title: "Second question" };
+    api.listAdminQuestions.mockResolvedValueOnce(listResponse({ questions: [question, secondQuestion] }));
+    let resolveFirst;
+    api.getAdminQuestion
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce({ ...secondQuestion, description: "Second", testCases: [] });
+    render(<AdminQuestionPage adminName="Hiring Admin" />);
+    await screen.findByText("Second question");
+
+    await user.click(screen.getByRole("button", { name: /open add two numbers/i }));
+    await user.click(screen.getByRole("button", { name: /open second question/i }));
+    expect(await screen.findByLabelText("Title")).toHaveValue("Second question");
+    await act(async () => {
+      resolveFirst({ ...question, description: "First", testCases: [] });
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText("Title")).toHaveValue("Second question");
+  });
+
   it("debounces search and sends status, language, and page filters", async () => {
     const user = userEvent.setup();
     api.listAdminQuestions
@@ -243,6 +264,26 @@ describe("admin question bank", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("Title is required");
     expect(screen.getByRole("alert")).toHaveTextContent("Problem statement is required");
+    expect(api.createAdminQuestion).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsafe Markdown images before calling the API", async () => {
+    const user = userEvent.setup();
+    render(<AdminQuestionPage adminName="Hiring Admin" />);
+    await screen.findByText("Add two numbers");
+    await user.click(screen.getByRole("button", { name: "New question" }));
+    await user.type(screen.getByLabelText("Title"), "Unsafe image");
+    fireEvent.change(screen.getByLabelText("Problem statement"), {
+      target: { value: "![diagram](http://example.test/image.png)" }
+    });
+    await user.type(screen.getByLabelText("Sample testcase 1 input"), "a");
+    await user.type(screen.getByLabelText("Sample testcase 1 expected output"), "a");
+    await user.type(screen.getByLabelText("Hidden testcase 2 input"), "b");
+    await user.type(screen.getByLabelText("Hidden testcase 2 expected output"), "b");
+
+    await user.click(screen.getByRole("button", { name: "Save question" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("images must use absolute HTTPS URLs");
     expect(api.createAdminQuestion).not.toHaveBeenCalled();
   });
 

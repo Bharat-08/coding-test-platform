@@ -30,9 +30,6 @@ export default function ResultPage({ submission }) {
         <p>Your code is {submission.status === "QUEUED" ? "waiting for a worker" : "running against the test suite"}.</p>
       ) : (
         <div className="result-metrics">
-          {submission.totalTests != null && (
-            <span>{submission.passedTests ?? 0} / {submission.totalTests} tests</span>
-          )}
           {submission.runtimeMs != null && <span>{submission.runtimeMs} ms</span>}
           {submission.memoryKb != null && <span>{submission.memoryKb} KB</span>}
         </div>

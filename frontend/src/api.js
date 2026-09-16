@@ -1,12 +1,13 @@
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 export class ApiError extends Error {
-  constructor(message, { code, status, retryAfterSeconds } = {}) {
+  constructor(message, { code, status, retryAfterSeconds, issues } = {}) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.issues = issues;
   }
 }
 
@@ -121,7 +122,8 @@ async function request(path, options = {}) {
     throw new ApiError(readableError(body.code), {
       code: body.code,
       status: response.status,
-      retryAfterSeconds: body.retryAfterSeconds
+      retryAfterSeconds: body.retryAfterSeconds,
+      issues: body.issues
     });
   }
 
@@ -142,7 +144,8 @@ function readableError(code) {
     QUEUE_UNAVAILABLE: "The judge is temporarily unavailable. Please try again.",
     SUBMISSION_COOLDOWN: "Please wait a moment before submitting again.",
     SUBMISSION_IN_PROGRESS: "A submission for this question is already running.",
-    UNAUTHENTICATED: "Your session has expired. Please sign in again."
+    UNAUTHENTICATED: "Your session has expired. Please sign in again.",
+    VALIDATION_ERROR: "Review the highlighted question fields and try again."
   };
   return messages[code] ?? "Something went wrong. Please try again.";
 }

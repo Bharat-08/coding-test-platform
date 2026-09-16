@@ -139,6 +139,8 @@ describe("candidate attempts", () => {
 
     expect(restoredQuestion.latestSubmission).toEqual(submitted.body.submission);
     expect(restoredQuestion.latestSubmission).not.toHaveProperty("sourceCode");
+    expect(restoredQuestion.latestSubmission).not.toHaveProperty("passedTests");
+    expect(restoredQuestion.latestSubmission).not.toHaveProperty("totalTests");
   });
 
   it("does not reveal an attempt to another candidate", async () => {

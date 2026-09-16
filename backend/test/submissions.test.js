@@ -190,12 +190,21 @@ describe("submissions", () => {
 
   it("returns candidate-safe submission status", async () => {
     const created = await submit({ key: crypto.randomUUID() });
+    await query(
+      `UPDATE submissions
+       SET status = 'WRONG_ANSWER', verdict = 'WRONG_ANSWER',
+           passed_tests = 1, total_tests = 3
+       WHERE id = $1`,
+      [created.body.submission.id]
+    );
 
     const response = await agent.get(`/api/submissions/${created.body.submission.id}`);
 
     expect(response.status).toBe(200);
     expect(response.body.submission.id).toBe(created.body.submission.id);
     expect(response.body.submission).not.toHaveProperty("sourceCode");
+    expect(response.body.submission).not.toHaveProperty("passedTests");
+    expect(response.body.submission).not.toHaveProperty("totalTests");
   });
 
   it("marks a persisted submission failed when queue publication fails", async () => {

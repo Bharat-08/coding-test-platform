@@ -54,4 +54,13 @@ describe("MarkdownPreview", () => {
     expect(screen.getByText("data image")).toBeVisible();
     expect(screen.getByText("unsafe link").closest("a")).toBeNull();
   });
+
+  it("allows safe relative links", () => {
+    render(<MarkdownPreview markdown="[Read the guide](./guide)" />);
+
+    expect(screen.getByRole("link", { name: "Read the guide" })).toHaveAttribute(
+      "href",
+      "./guide"
+    );
+  });
 });

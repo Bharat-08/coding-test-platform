@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   createAdminQuestion,
@@ -35,6 +35,7 @@ export default function AdminQuestionPage({ adminName }) {
   const [mutationError, setMutationError] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
+  const detailRequestId = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -68,17 +69,19 @@ export default function AdminQuestionPage({ adminName }) {
   }, [language, page, reloadKey, search, status]);
 
   const selectQuestion = useCallback(async (questionId) => {
+    const requestId = ++detailRequestId.current;
     setDetailLoading(true);
     setDetailError(null);
     setNotice(null);
     setMutationError(null);
     setConfirmation(null);
     try {
-      setSelected(await getAdminQuestion(questionId));
+      const question = await getAdminQuestion(questionId);
+      if (requestId === detailRequestId.current) setSelected(question);
     } catch (caught) {
-      setDetailError(caught.message);
+      if (requestId === detailRequestId.current) setDetailError(caught.message);
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequestId.current) setDetailLoading(false);
     }
   }, []);
 
@@ -146,7 +149,7 @@ export default function AdminQuestionPage({ adminName }) {
             <h1>Question bank</h1>
             <p>Manage reusable questions without changing historical assessments.</p>
           </div>
-          <button className="primary-button admin-new-button" onClick={() => { setSelected({ mode: "new" }); setNotice(null); setMutationError(null); setConfirmation(null); }} type="button">
+          <button className="primary-button admin-new-button" onClick={() => { detailRequestId.current += 1; setDetailLoading(false); setSelected({ mode: "new" }); setNotice(null); setMutationError(null); setConfirmation(null); }} type="button">
             New question
           </button>
         </section>

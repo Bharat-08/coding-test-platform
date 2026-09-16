@@ -215,8 +215,6 @@ function toPublicSubmission(row) {
     status: row.status,
     verdict: row.verdict,
     attemptNumber: row.attempt_number,
-    passedTests: row.passed_tests,
-    totalTests: row.total_tests,
     runtimeMs: row.runtime_ms,
     memoryKb: row.memory_kb,
     message: row.message,

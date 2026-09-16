@@ -38,7 +38,8 @@ export async function startOrLoadAttempt(database, assessmentId, candidateId) {
          AND q.archived_at IS NULL
          AND q.supported_languages && $3::text[]
        ORDER BY random()
-       LIMIT $2`,
+       LIMIT $2
+       FOR SHARE OF q`,
       [assessmentId, assessment.questions_per_candidate, RUNNABLE_LANGUAGES]
     );
 
@@ -156,8 +157,6 @@ function toPublicSubmission(row) {
     status: row.status,
     verdict: row.verdict,
     attemptNumber: row.attempt_number,
-    passedTests: row.passed_tests,
-    totalTests: row.total_tests,
     runtimeMs: row.runtime_ms,
     memoryKb: row.memory_kb,
     message: row.message,

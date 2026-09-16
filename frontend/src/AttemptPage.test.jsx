@@ -146,7 +146,7 @@ describe("candidate coding flow", () => {
     });
     expect(await screen.findByRole("heading", { name: "Running" })).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Accepted" })).toBeVisible();
-    expect(screen.getByText("2 / 2 tests")).toBeVisible();
+    expect(screen.queryByText("2 / 2 tests")).not.toBeInTheDocument();
     expect(screen.getByText("34 ms")).toBeVisible();
     await waitFor(() => expect(api.getSubmission).toHaveBeenCalledTimes(2));
   });

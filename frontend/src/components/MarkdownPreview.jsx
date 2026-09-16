@@ -81,8 +81,11 @@ function isAbsoluteHttpsUrl(value) {
 
 function isSafeLink(value) {
   if (!value) return false;
-  if (value.startsWith("/") && !value.startsWith("//")) return true;
+  if (value.startsWith("//")) return false;
+  if (value.startsWith("/")) return true;
   if (value.startsWith("#")) return true;
+
+  if (!/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value)) return true;
 
   try {
     const protocol = new URL(value).protocol;

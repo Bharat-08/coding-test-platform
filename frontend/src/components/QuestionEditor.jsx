@@ -24,7 +24,11 @@ export default function QuestionEditor({ question, locked = false, onSave, onCan
     try {
       await onSave(payload);
     } catch (error) {
-      setErrors([error.message]);
+      setErrors(
+        error.issues?.length
+          ? error.issues.map((issue) => `${issue.path}: ${issue.message}`)
+          : [error.message]
+      );
     } finally {
       setSaving(false);
     }
@@ -265,6 +269,9 @@ function validate(payload) {
   const errors = [];
   if (!payload.title) errors.push("Title is required.");
   if (!payload.description) errors.push("Problem statement is required.");
+  if (payload.description && !hasSafeMarkdownImages(payload.description)) {
+    errors.push("Markdown images must use absolute HTTPS URLs.");
+  }
   if (payload.supportedLanguages.length === 0) errors.push("Select at least one language.");
   if (!isWithin(payload.timeLimitMs, 50, 30000)) errors.push("Time limit must be between 50 and 30,000 ms.");
   if (!isWithin(payload.memoryLimitMb, 16, 1024)) errors.push("Memory limit must be between 16 and 1,024 MB.");
@@ -285,4 +292,19 @@ function isWithin(value, minimum, maximum) {
 
 function byteLength(value) {
   return new TextEncoder().encode(value).length;
+}
+
+function hasSafeMarkdownImages(description) {
+  const imageStarts = description.match(/!\[/g)?.length ?? 0;
+  const imagePattern = /!\[[^\]]*\]\(\s*([^\s)]+)(?:\s+["'][^"']*["'])?\s*\)/g;
+  const destinations = [...description.matchAll(imagePattern)].map((match) => match[1]);
+  if (destinations.length !== imageStarts) return false;
+
+  return destinations.every((destination) => {
+    try {
+      return new URL(destination).protocol === "https:";
+    } catch {
+      return false;
+    }
+  });
 }

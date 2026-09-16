@@ -77,8 +77,9 @@ export async function getQuestion(database, questionId) {
        q.created_at,
        q.updated_at,
        q.archived_at,
-       testcase_counts.sample_test_count,
-       testcase_counts.hidden_test_count,
+       testcase_data.sample_test_count,
+       testcase_data.hidden_test_count,
+       testcase_data.test_cases,
        locking_assessment.id AS locking_assessment_id,
        locking_assessment.title AS locking_assessment_title,
        locking_assessment.starts_at AS locking_assessment_starts_at,
@@ -88,15 +89,25 @@ export async function getQuestion(database, questionId) {
      CROSS JOIN LATERAL (
        SELECT
          COUNT(*) FILTER (WHERE tc.is_sample)::int AS sample_test_count,
-         COUNT(*) FILTER (WHERE NOT tc.is_sample)::int AS hidden_test_count
+         COUNT(*) FILTER (WHERE NOT tc.is_sample)::int AS hidden_test_count,
+         COALESCE(
+           JSON_AGG(
+             JSON_BUILD_OBJECT(
+               'input', tc.input,
+               'expected_output', tc.expected_output,
+               'is_sample', tc.is_sample
+             ) ORDER BY tc.position, tc.id
+           ),
+           '[]'::json
+         ) AS test_cases
        FROM test_cases tc
        WHERE tc.question_id = q.id
-     ) testcase_counts
+     ) testcase_data
      LEFT JOIN LATERAL (
        SELECT a.id, a.title, a.starts_at, a.ends_at
        FROM assessment_questions aq
        JOIN assessments a ON a.id = aq.assessment_id
-       WHERE aq.question_id = q.id AND a.starts_at <= NOW()
+       WHERE aq.question_id = q.id AND a.starts_at <= clock_timestamp()
        ORDER BY a.starts_at DESC, a.id
        LIMIT 1
      ) locking_assessment ON TRUE
@@ -105,16 +116,7 @@ export async function getQuestion(database, questionId) {
   );
   const row = questionResult.rows[0];
   if (!row) return null;
-
-  const testCasesResult = await database.query(
-    `SELECT input, expected_output, is_sample
-     FROM test_cases
-     WHERE question_id = $1
-     ORDER BY position, id`,
-    [questionId]
-  );
-
-  return toQuestionDetail(row, testCasesResult.rows);
+  return toQuestionDetail(row, row.test_cases);
 }
 
 export async function createQuestion(database, _adminId, payload) {
@@ -126,6 +128,7 @@ export async function createQuestion(database, _adminId, payload) {
 
 export async function replaceQuestion(database, questionId, payload) {
   return database.withTransaction(async (client) => {
+    await lockLinkedAssessments(client, questionId);
     await lockQuestion(client, questionId);
     const lockingAssessment = await findStartedAssessment(client, questionId);
     if (lockingAssessment) {
@@ -205,6 +208,7 @@ export async function setQuestionArchived(
   archived
 ) {
   return database.withTransaction(async (client) => {
+    await lockLinkedAssessments(client, questionId);
     const question = await lockQuestion(client, questionId);
     if (Boolean(question.archived_at) === archived) {
       return getQuestion(client, questionId);
@@ -275,12 +279,24 @@ async function lockQuestion(client, questionId) {
   return result.rows[0];
 }
 
+async function lockLinkedAssessments(client, questionId) {
+  await client.query(
+    `SELECT a.id
+     FROM assessment_questions aq
+     JOIN assessments a ON a.id = aq.assessment_id
+     WHERE aq.question_id = $1
+     ORDER BY a.id
+     FOR UPDATE OF a`,
+    [questionId]
+  );
+}
+
 async function findStartedAssessment(client, questionId) {
   const result = await client.query(
     `SELECT a.id
      FROM assessment_questions aq
      JOIN assessments a ON a.id = aq.assessment_id
-     WHERE aq.question_id = $1 AND a.starts_at <= NOW()
+     WHERE aq.question_id = $1 AND a.starts_at <= clock_timestamp()
      LIMIT 1`,
     [questionId]
   );
@@ -293,8 +309,8 @@ async function findActiveAssessment(client, questionId) {
      FROM assessment_questions aq
      JOIN assessments a ON a.id = aq.assessment_id
      WHERE aq.question_id = $1
-       AND a.starts_at <= NOW()
-       AND a.ends_at > NOW()
+       AND a.starts_at <= clock_timestamp()
+       AND a.ends_at > clock_timestamp()
      LIMIT 1`,
     [questionId]
   );

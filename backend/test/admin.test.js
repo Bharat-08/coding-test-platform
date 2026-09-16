@@ -3,10 +3,64 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
 import { query } from "../src/db.js";
+import { getQuestion, replaceQuestion } from "../src/services/questions.js";
 import { fixtureIds, login, resetFixtures } from "./helpers.js";
 
 describe("admin authoring", () => {
   beforeEach(resetFixtures);
+
+  it("uses wall-clock time after locks when enforcing the content lock", async () => {
+    await query(
+      `UPDATE assessments
+       SET starts_at = clock_timestamp() + INTERVAL '75 milliseconds',
+           ends_at = clock_timestamp() + INTERVAL '1 hour'
+       WHERE id = $1`,
+      [fixtureIds.assessment]
+    );
+    const delayedDatabase = {
+      query,
+      withTransaction: async (callback) => {
+        const { withTransaction } = await import("../src/db.js");
+        return withTransaction((client) => callback({
+          query: async (text, params) => {
+            const result = await client.query(text, params);
+            if (text.includes("FOR UPDATE OF a")) {
+              await new Promise((resolve) => setTimeout(resolve, 125));
+            }
+            return result;
+          }
+        }));
+      }
+    };
+
+    await expect(
+      replaceQuestion(delayedDatabase, fixtureIds.questionOne, validQuestion())
+    ).rejects.toMatchObject({ code: "QUESTION_LOCKED" });
+  });
+
+  it("returns question metadata and testcases from one consistent snapshot", async () => {
+    let changed = false;
+    const changingDatabase = {
+      query: async (text, params) => {
+        const result = await query(text, params);
+        if (!changed && text.includes("FROM questions q")) {
+          changed = true;
+          await query("UPDATE questions SET title = 'Changed title' WHERE id = $1", params);
+          await query(
+            "UPDATE test_cases SET input = '99\\n' WHERE question_id = $1",
+            params
+          );
+        }
+        return result;
+      }
+    };
+
+    const detail = await getQuestion(changingDatabase, fixtureIds.questionOne);
+    const entirelyOld = detail.title === "Double" && detail.testCases[0].input === "5\n";
+    const entirelyNew = detail.title === "Changed title" && detail.testCases[0].input === "99\n";
+
+    expect(entirelyOld || entirelyNew).toBe(true);
+  });
 
   it("forbids candidates from admin routes", async () => {
     const agent = request.agent(createApp());
