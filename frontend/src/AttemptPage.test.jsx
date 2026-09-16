@@ -38,7 +38,13 @@ const attempt = {
     {
       id: "30000000-0000-4000-8000-000000000001",
       title: "Double a Number",
-      description: "Read one integer and print twice its value.",
+      description: [
+        "## Instructions",
+        "",
+        "Read one integer and print **twice** its value.",
+        "",
+        "![number line](https://images.example.test/number-line.png)"
+      ].join("\n"),
       supportedLanguages: ["python", "cpp"],
       timeLimitMs: 2000,
       memoryLimitMb: 128,
@@ -79,6 +85,11 @@ describe("candidate coding flow", () => {
     expect(await screen.findByRole("heading", { name: "Double a Number" })).toBeVisible();
     expect(screen.getByText("Demo Candidate")).toBeVisible();
     expect(screen.getByText(/time remaining/i)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Instructions" })).toBeVisible();
+    expect(screen.getByRole("img", { name: "number line" })).toHaveAttribute(
+      "src",
+      "https://images.example.test/number-line.png"
+    );
     expect(screen.getByText("Input")).toBeVisible();
     expect(screen.getByText("5")).toBeVisible();
     expect(screen.getByText("10")).toBeVisible();

@@ -78,7 +78,14 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .problem-scroll h1 { margin: 0 0 14px; font-size: clamp(28px, 3vw, 42px); letter-spacing: -.04em; }
 .limits { display: flex; gap: 8px; }
 .limits span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font: 500 10px "DM Mono", monospace; }
-.problem-description { margin: 30px 0 36px; color: #45504c; line-height: 1.75; white-space: pre-wrap; }
+.problem-description { margin: 30px 0 36px; color: #45504c; line-height: 1.75; }
+.markdown-preview > :first-child { margin-top: 0; }
+.markdown-preview > :last-child { margin-bottom: 0; }
+.markdown-preview img { display: block; max-width: 100%; height: auto; margin: 18px 0; border-radius: 10px; }
+.markdown-preview pre { overflow-x: auto; padding: 14px 16px; border-radius: 10px; background: #eef1ef; }
+.markdown-preview code { font-family: "SFMono-Regular", Consolas, monospace; }
+.markdown-preview :not(pre) > code { padding: 2px 5px; border-radius: 5px; background: #eef1ef; }
+.markdown-preview blockquote { margin-left: 0; padding-left: 16px; border-left: 3px solid #b7c2bd; color: #59645f; }
 .problem-scroll h2 { margin: 0 0 14px; font-size: 16px; }
 .examples { display: grid; gap: 12px; }
 .example-card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }

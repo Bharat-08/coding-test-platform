@@ -2,6 +2,7 @@ import Editor from "@monaco-editor/react";
 import React, { useEffect, useMemo, useState } from "react";
 
 import { createSubmission, getSubmission } from "../api.js";
+import MarkdownPreview from "../components/MarkdownPreview.jsx";
 import ResultPage from "./ResultPage.jsx";
 
 const ACTIVE_STATUSES = new Set(["QUEUED", "RUNNING"]);
@@ -170,7 +171,10 @@ export default function AttemptPage({
               <span>{question.timeLimitMs} ms</span>
               <span>{question.memoryLimitMb} MB</span>
             </div>
-            <p className="problem-description">{question.description}</p>
+            <MarkdownPreview
+              className="problem-description"
+              markdown={question.description}
+            />
 
             <h2>Examples</h2>
             <div className="examples">
