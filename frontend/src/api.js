@@ -53,6 +53,59 @@ export async function getSubmission(submissionId) {
   return body.submission;
 }
 
+export async function listAdminQuestions({
+  search = "",
+  status = "active",
+  language = "",
+  page = 1,
+  pageSize = 20
+} = {}) {
+  const query = new URLSearchParams({
+    search,
+    status,
+    page: String(page),
+    pageSize: String(pageSize)
+  });
+  if (language) query.set("language", language);
+  return request(`/api/admin/questions?${query}`);
+}
+
+export async function getAdminQuestion(questionId) {
+  const body = await request(`/api/admin/questions/${questionId}`);
+  return body.question;
+}
+
+export async function createAdminQuestion(payload) {
+  const body = await request("/api/admin/questions", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+  return body.question;
+}
+
+export async function replaceAdminQuestion(questionId, payload) {
+  const body = await request(`/api/admin/questions/${questionId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload)
+  });
+  return body.question;
+}
+
+export async function duplicateAdminQuestion(questionId) {
+  const body = await request(`/api/admin/questions/${questionId}/duplicate`, {
+    method: "POST"
+  });
+  return body.question;
+}
+
+export async function setAdminQuestionArchived(questionId, archived) {
+  const body = await request(`/api/admin/questions/${questionId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ archived })
+  });
+  return body.question;
+}
+
 async function request(path, options = {}) {
   const response = await fetch(path, {
     credentials: "include",
@@ -81,6 +134,11 @@ function readableError(code) {
     ASSESSMENT_NOT_ACTIVE: "This assessment is not currently active.",
     ATTEMPT_LIMIT_REACHED: "You have reached the submission limit for this question.",
     INVALID_CREDENTIALS: "The email or password is incorrect.",
+    FORBIDDEN: "You do not have permission to perform this action.",
+    PAYLOAD_TOO_LARGE: "This question is too large to save.",
+    QUESTION_IN_ACTIVE_ASSESSMENT: "This question belongs to an active assessment and cannot be archived or restored.",
+    QUESTION_LOCKED: "This question is locked because an assessment using it has started.",
+    QUESTION_NOT_FOUND: "This question no longer exists.",
     QUEUE_UNAVAILABLE: "The judge is temporarily unavailable. Please try again.",
     SUBMISSION_COOLDOWN: "Please wait a moment before submitting again.",
     SUBMISSION_IN_PROGRESS: "A submission for this question is already running.",

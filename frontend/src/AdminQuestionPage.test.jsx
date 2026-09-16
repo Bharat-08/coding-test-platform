@@ -1,0 +1,175 @@
+/** @vitest-environment jsdom */
+
+import "@testing-library/jest-dom/vitest";
+import React from "react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  createAdminQuestion: vi.fn(),
+  duplicateAdminQuestion: vi.fn(),
+  getAdminQuestion: vi.fn(),
+  getAttempt: vi.fn(),
+  listAdminQuestions: vi.fn(),
+  login: vi.fn(),
+  replaceAdminQuestion: vi.fn(),
+  setAdminQuestionArchived: vi.fn(),
+  startAssessment: vi.fn()
+}));
+
+vi.mock("./api.js", () => api);
+
+import App from "./App.jsx";
+import AdminQuestionPage from "./pages/AdminQuestionPage.jsx";
+
+const question = {
+  id: "30000000-0000-4000-8000-000000000001",
+  title: "Add two numbers",
+  supportedLanguages: ["python", "cpp"],
+  timeLimitMs: 2000,
+  memoryLimitMb: 128,
+  maxSubmissions: 20,
+  status: "ACTIVE",
+  locked: false,
+  sampleTestCount: 1,
+  hiddenTestCount: 2,
+  createdAt: "2026-09-15T08:00:00.000Z",
+  updatedAt: "2026-09-15T08:00:00.000Z"
+};
+
+function listResponse(overrides = {}) {
+  return {
+    questions: [question],
+    pagination: {
+      page: 1,
+      pageSize: 20,
+      totalItems: 1,
+      totalPages: 1
+    },
+    ...overrides
+  };
+}
+
+describe("admin question bank", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.listAdminQuestions.mockResolvedValue(listResponse());
+    api.getAdminQuestion.mockResolvedValue({
+      ...question,
+      description: "## Add them",
+      testCases: [
+        { input: "2 3\n", expectedOutput: "5\n", isSample: true },
+        { input: "-1 4\n", expectedOutput: "3\n", isSample: false }
+      ]
+    });
+  });
+
+  afterEach(cleanup);
+
+  it("routes an authenticated admin to the question bank without an assessment ID", async () => {
+    const user = userEvent.setup();
+    api.login.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000001",
+      email: "admin@example.com",
+      name: "Hiring Admin",
+      role: "ADMIN"
+    });
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "Admin" }));
+    expect(screen.queryByLabelText("Assessment ID")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /open question bank/i }));
+
+    expect(await screen.findByRole("heading", { name: "Question bank" })).toBeVisible();
+    expect(screen.getByText("Hiring Admin")).toBeVisible();
+    expect(api.login).toHaveBeenCalledWith({
+      email: "candidate@example.com",
+      password: "password123"
+    });
+    expect(api.startAssessment).not.toHaveBeenCalled();
+  });
+
+  it("does not trust the selected mode when the server returns a candidate role", async () => {
+    const user = userEvent.setup();
+    api.login.mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000002",
+      email: "candidate@example.com",
+      name: "Candidate",
+      role: "CANDIDATE"
+    });
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "Admin" }));
+    await user.click(screen.getByRole("button", { name: /open question bank/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sign in with an administrator account"
+    );
+    expect(screen.queryByRole("heading", { name: "Question bank" })).not.toBeInTheDocument();
+    expect(api.listAdminQuestions).not.toHaveBeenCalled();
+  });
+
+  it("loads summaries, then fetches full detail only after selection", async () => {
+    const user = userEvent.setup();
+    render(<AdminQuestionPage adminName="Hiring Admin" />);
+
+    expect(await screen.findByText("Add two numbers")).toBeVisible();
+    expect(screen.getByText("1 sample · 2 hidden")).toBeVisible();
+    expect(api.getAdminQuestion).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: /open add two numbers/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("heading", { name: "Add two numbers" })).toHaveLength(2);
+    });
+    expect(api.getAdminQuestion).toHaveBeenCalledWith(question.id);
+  });
+
+  it("debounces search and sends status, language, and page filters", async () => {
+    const user = userEvent.setup();
+    api.listAdminQuestions
+      .mockResolvedValueOnce(listResponse({
+        pagination: { page: 1, pageSize: 20, totalItems: 40, totalPages: 2 }
+      }))
+      .mockResolvedValue(listResponse({
+        pagination: { page: 1, pageSize: 20, totalItems: 40, totalPages: 2 }
+      }));
+    render(<AdminQuestionPage adminName="Hiring Admin" />);
+
+    await screen.findByText("Add two numbers");
+    await user.type(screen.getByRole("searchbox", { name: /search questions/i }), "array");
+    await user.selectOptions(screen.getByLabelText("Status"), "archived");
+    await user.selectOptions(screen.getByLabelText("Language"), "cpp");
+
+    await waitFor(() => {
+      expect(api.listAdminQuestions).toHaveBeenLastCalledWith({
+        search: "array",
+        status: "archived",
+        language: "cpp",
+        page: 1,
+        pageSize: 20
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(api.listAdminQuestions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2 })
+    );
+  });
+
+  it("shows empty and recoverable error states", async () => {
+    const user = userEvent.setup();
+    api.listAdminQuestions
+      .mockRejectedValueOnce(new Error("Question service unavailable"))
+      .mockResolvedValueOnce(listResponse({
+        questions: [],
+        pagination: { page: 1, pageSize: 20, totalItems: 0, totalPages: 0 }
+      }));
+    render(<AdminQuestionPage adminName="Hiring Admin" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Question service unavailable");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No questions match these filters.")).toBeVisible();
+  });
+});

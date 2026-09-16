@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 
 import { getAttempt, login, startAssessment } from "./api.js";
+import AdminQuestionPage from "./pages/AdminQuestionPage.jsx";
 import AttemptPage from "./pages/AttemptPage.jsx";
 
 const DEMO_ASSESSMENT_ID =
@@ -8,6 +9,7 @@ const DEMO_ASSESSMENT_ID =
 const SHOW_DEMO_CREDENTIALS = import.meta.env.DEV || import.meta.env.MODE === "test";
 
 export default function App() {
+  const [mode, setMode] = useState("candidate");
   const [credentials, setCredentials] = useState({
     email: SHOW_DEMO_CREDENTIALS ? "candidate@example.com" : "",
     password: SHOW_DEMO_CREDENTIALS ? "password123" : "",
@@ -17,13 +19,23 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  async function beginAssessment(event) {
+  async function signIn(event) {
     event.preventDefault();
     setLoading(true);
     setError(null);
 
     try {
-      const user = await login(credentials);
+      const user = await login({
+        email: credentials.email,
+        password: credentials.password
+      });
+      if (mode === "admin") {
+        if (user.role !== "ADMIN") {
+          throw new Error("Sign in with an administrator account to manage questions.");
+        }
+        setSession({ kind: "admin", user });
+        return;
+      }
       if (user.role !== "CANDIDATE") {
         throw new Error("Sign in with a candidate account to take this assessment.");
       }
@@ -40,7 +52,7 @@ export default function App() {
       }
       attempt ??= await startAssessment(credentials.assessmentId);
       storeAttempt(storageKey, attempt.id);
-      setSession({ user, attempt });
+      setSession({ kind: "candidate", user, attempt });
     } catch (caught) {
       setError(caught.message);
     } finally {
@@ -49,7 +61,9 @@ export default function App() {
   }
 
   if (session) {
-    return <AttemptPage attempt={session.attempt} candidateName={session.user.name} />;
+    return session.kind === "admin"
+      ? <AdminQuestionPage adminName={session.user.name} />
+      : <AttemptPage attempt={session.attempt} candidateName={session.user.name} />;
   }
 
   return (
@@ -60,19 +74,23 @@ export default function App() {
           <span>CodeRound</span>
         </a>
         <div className="story-copy">
-          <p className="eyebrow">Candidate workspace</p>
-          <h1>Show how you think.<br />We’ll handle the rest.</h1>
-          <p>A focused coding environment with transparent constraints, asynchronous judging, and no distractions.</p>
+          <p className="eyebrow">{mode === "admin" ? "Admin workspace" : "Candidate workspace"}</p>
+          <h1>{mode === "admin" ? <>Build better rounds.<br />Question by question.</> : <>Show how you think.<br />We’ll handle the rest.</>}</h1>
+          <p>{mode === "admin" ? "Create, review, and safely manage the coding questions used by your hiring team." : "A focused coding environment with transparent constraints, asynchronous judging, and no distractions."}</p>
         </div>
         <div className="system-line"><span /> Judge systems operational</div>
       </section>
 
       <section className="login-panel">
-        <form className="login-card" onSubmit={beginAssessment}>
+        <form className="login-card" onSubmit={signIn}>
+          <div className="login-modes" aria-label="Sign-in mode">
+            <button aria-pressed={mode === "candidate"} onClick={() => changeMode("candidate")} type="button">Candidate</button>
+            <button aria-pressed={mode === "admin"} onClick={() => changeMode("admin")} type="button">Admin</button>
+          </div>
           <div>
             <p className="eyebrow">Secure access</p>
-            <h2>Enter your coding round</h2>
-            <p>Use the candidate credentials supplied by the hiring team.</p>
+            <h2>{mode === "admin" ? "Manage question bank" : "Enter your coding round"}</h2>
+            <p>{mode === "admin" ? "Use your administrator credentials." : "Use the candidate credentials supplied by the hiring team."}</p>
           </div>
 
           <label>
@@ -95,19 +113,22 @@ export default function App() {
               value={credentials.password}
             />
           </label>
-          <label>
-            <span>Assessment ID</span>
-            <input
-              onChange={(event) => setCredentials({ ...credentials, assessmentId: event.target.value })}
-              required
-              type="text"
-              value={credentials.assessmentId}
-            />
-          </label>
+          {mode === "candidate" && (
+            <label>
+              <span>Assessment ID</span>
+              <input
+                aria-label="Assessment ID"
+                onChange={(event) => setCredentials({ ...credentials, assessmentId: event.target.value })}
+                required
+                type="text"
+                value={credentials.assessmentId}
+              />
+            </label>
+          )}
 
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="primary-button" disabled={loading} type="submit">
-            {loading ? "Opening workspace…" : "Start coding"}
+            {loading ? "Opening workspace…" : mode === "admin" ? "Open question bank" : "Start coding"}
           </button>
           {SHOW_DEMO_CREDENTIALS && (
             <p className="demo-note">Demo: candidate@example.com / password123</p>
@@ -116,6 +137,11 @@ export default function App() {
       </section>
     </main>
   );
+
+  function changeMode(nextMode) {
+    setMode(nextMode);
+    setError(null);
+  }
 }
 
 function readStoredAttempt(key) {

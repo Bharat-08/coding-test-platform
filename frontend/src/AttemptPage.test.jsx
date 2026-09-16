@@ -7,9 +7,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
+  createAdminQuestion: vi.fn(),
   createSubmission: vi.fn(),
+  duplicateAdminQuestion: vi.fn(),
+  getAdminQuestion: vi.fn(),
+  getAttempt: vi.fn(),
   getSubmission: vi.fn(),
+  listAdminQuestions: vi.fn(),
   login: vi.fn(),
+  replaceAdminQuestion: vi.fn(),
+  setAdminQuestionArchived: vi.fn(),
   startAssessment: vi.fn()
 }));
 
