@@ -1,0 +1,51 @@
+# Local application overlay. Run from the repository root with:
+# docker compose -f docker-compose.yml -f docker-compose.app.yml up -d --build
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: coding-platform-api:local
+    init: true
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://coding:coding@postgres:5432/coding_platform
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: local-docker-demo-secret-do-not-use-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: coding-platform-web:local
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - api
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    image: coding-platform-worker:local
+    init: true
+    stop_grace_period: 120s
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://coding:coding@postgres:5432/coding_platform
+      REDIS_URL: redis://redis:6379
+      TMPDIR: ${PWD:?Run Compose from the repository root}/.runtime/workspaces
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${PWD}/.runtime/workspaces:${PWD}/.runtime/workspaces
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
